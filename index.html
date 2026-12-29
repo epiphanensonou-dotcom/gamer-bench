@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GAMER BENCH</title>
+  <meta name="claude:search" content="Benchmark PC au style gaming. On lance une scène 3D de battle royale et un test du processeur pour obtenir des images par seconde et des points. Affiche aussi les informations matérielles que le navigateur communique.">
+  <style>
+    :root { --cyan: #00f0ff; --rose: #ff2bd6; --vert: #39ff88; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 32px 16px; min-height: 100vh; color: #e8ecff;
+      font-family: "Segoe UI", sans-serif;
+      background:
+        linear-gradient(rgba(0,240,255,.07) 1px, transparent 1px) 0 0 / 40px 40px,
+        linear-gradient(90deg, rgba(0,240,255,.07) 1px, transparent 1px) 0 0 / 40px 40px,
+        #080914;
+    }
+    main { max-width: 760px; margin: auto; }
+    h1 {
+      text-align: center; font-size: 2.6rem; letter-spacing: 6px; margin: 0 0 28px;
+      color: #fff; text-shadow: 0 0 10px var(--cyan), 0 0 30px var(--rose);
+    }
+    h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: 3px; color: var(--cyan); margin-top: 0; }
+    section {
+      background: rgba(20,22,45,.92); border: 1px solid var(--cyan); border-radius: 12px;
+      padding: 20px; margin-bottom: 20px; box-shadow: 0 0 18px rgba(0,240,255,.25);
+    }
+    label { display: block; margin-bottom: 12px; }
+    input {
+      width: 100%; margin-top: 4px; padding: 10px; border-radius: 6px;
+      border: 1px solid var(--rose); background: #0c0d1c; color: #fff; font-size: 1rem;
+    }
+    .ligne { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid #2a2d55; }
+    .ligne span:last-child { color: var(--vert); text-align: right; }
+    button {
+      width: 100%; padding: 14px; font-size: 1.1rem; font-weight: bold; letter-spacing: 2px;
+      border: 0; border-radius: 8px; cursor: pointer; color: #fff;
+      background: linear-gradient(90deg, var(--rose), #6a3cff);
+    }
+    button:disabled { opacity: .5; cursor: wait; }
+    progress { width: 100%; margin-top: 14px; accent-color: var(--vert); }
+    #resultat { font-size: 1.3rem; text-align: center; color: var(--vert); white-space: pre-line; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>GAMER BENCH</h1>
+
+  <section>
+    <h2>Ton PC</h2>
+    <label>Nom du PC <input id="nom" placeholder="Ex : PC-SALON"></label>
+    <label>Marque et modèle <input id="marque" placeholder="Ex : ASUS ROG Strix"></label>
+  </section>
+
+  <section>
+    <h2>Matériel détecté</h2>
+    <div class="ligne"><span>Système</span><span id="os"></span></div>
+    <div class="ligne"><span>Threads du processeur</span><span id="cpu"></span></div>
+    <div class="ligne"><span>RAM (approximative)</span><span id="ram"></span></div>
+    <div class="ligne"><span>Carte graphique</span><span id="gpu"></span></div>
+    <div class="ligne"><span>Écran (approximatif)</span><span id="ecran"></span></div>
+  </section>
+
+  <section>
+    <h2>Test de la carte graphique</h2>
+    <button id="boutonGPU">LANCER LA BATTLE ROYALE</button>
+    <canvas id="scene" width="1920" height="1080" style="width:100%;margin-top:14px;border-radius:8px;background:#000"></canvas>
+    <p id="resultatGPU" style="text-align:center;color:var(--vert)">Scène 3D calculée en 1920 x 1080.</p>
+  </section>
+
+  <section>
+    <h2>Test du processeur</h2>
+    <button id="bouton">LANCER LE TEST</button>
+    <progress id="barre" max="6" value="0"></progress>
+    <p id="resultat">Ferme les autres programmes pour un score plus fiable.</p>
+  </section>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const threads = navigator.hardwareConcurrency || 4;
+
+  // Informations que le navigateur accepte de donner
+  const ua = navigator.userAgent;
+  $("os").textContent =
+    /Windows/.test(ua) ? "Windows" :
+    /Android/.test(ua) ? "Android" :
+    /iPhone|iPad/.test(ua) ? "iOS" :
+    /Mac/.test(ua) ? "macOS" :
+    /Linux/.test(ua) ? "Linux" : "inconnu";
+  $("cpu").textContent = navigator.hardwareConcurrency || "inconnu";
+  $("ram").textContent = navigator.deviceMemory ? navigator.deviceMemory + " Go" : "non communiquée";
+  $("ecran").textContent = Math.round(screen.width * devicePixelRatio) + " x " +
+    Math.round(screen.height * devicePixelRatio);
+
+  const gl = document.createElement("canvas").getContext("webgl");
+  const info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+  $("gpu").textContent = gl
+    ? gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)
+    : "inconnue";
+
+  // Code exécuté par chaque "worker" (un calcul en parallèle)
+  // La charge imite le travail d'un jeu : physique, collisions et tri des objets
+  const codeWorker = `
+    const objets = Array.from({ length: 2000 }, (_, i) => ({
+      x: (i * 37) % 800, y: (i * 91) % 600, vx: (i % 7) - 3, vy: (i % 5) - 2 }));
+    function imageDeJeu() {
+      for (const o of objets) {
+        o.vy += 0.1;                       // gravité
+        o.x += o.vx; o.y += o.vy;          // déplacement
+        if (o.x < 0 || o.x > 800) o.vx *= -1;
+        if (o.y < 0 || o.y > 600) o.vy *= -0.98;
+      }
+      const tries = objets.slice().sort((a, b) => a.x - b.x);
+      let chocs = 0;                        // détection des collisions
+      for (let i = 0; i < tries.length; i++)
+        for (let j = i + 1; j < tries.length && tries[j].x - tries[i].x < 10; j++)
+          if (Math.hypot(tries[j].x - tries[i].x, tries[j].y - tries[i].y) < 10) chocs++;
+      return chocs;
+    }
+    onmessage = (e) => {
+      const debut = performance.now();
+      let blocs = 0, total = 0;
+      while (performance.now() - debut < e.data) {
+        total += imageDeJeu();
+        blocs++;
+      }
+      const secondes = (performance.now() - debut) / 1000;
+      postMessage({ score: blocs / secondes, total });
+    };`;
+  const adresse = URL.createObjectURL(new Blob([codeWorker], { type: "text/javascript" }));
+
+  // Lance "nombre" workers en même temps et additionne leurs scores
+  async function mesurer(nombre) {
+    const taches = Array.from({ length: nombre }, () => new Promise((ok, erreur) => {
+      const w = new Worker(adresse);
+      w.onmessage = (e) => { w.terminate(); ok(e.data.score); };
+      w.onerror = erreur;
+      w.postMessage(1500);
+    }));
+    const scores = await Promise.all(taches);
+    return scores.reduce((a, b) => a + b, 0);
+  }
+
+  // La médiane de 3 essais élimine un résultat anormal
+  const mediane = (liste) => [...liste].sort((a, b) => a - b)[1];
+
+  $("bouton").addEventListener("click", async () => {
+    $("bouton").disabled = $("boutonGPU").disabled = true;
+    $("barre").value = 0;
+    try {
+      const simple = [], multi = [];
+      for (let essai = 1; essai <= 3; essai++) {
+        $("resultat").textContent = "Essai " + essai + "/3 : un seul cœur...";
+        simple.push(await mesurer(1));
+        $("barre").value++;
+        $("resultat").textContent = "Essai " + essai + "/3 : tous les threads...";
+        multi.push(await mesurer(threads));
+        $("barre").value++;
+      }
+      const nom = $("nom").value.trim() || "PC sans nom";
+      const marque = $("marque").value.trim() || "marque non indiquée";
+      $("resultat").textContent = nom + " (" + marque + ")\n" +
+        "Simple cœur : " + Math.round(mediane(simple)) + " points\n" +
+        "Multi-cœur : " + Math.round(mediane(multi)) + " points";
+    } catch (e) {
+      $("resultat").textContent = "Le test a échoué dans ce navigateur.";
+    }
+    $("bouton").disabled = $("boutonGPU").disabled = false;
+  });
+
+  // ----- Test de la carte graphique : île de battle royale (scène originale) -----
+  const vertex = "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }";
+  const fragment = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+    uniform float t;
+    // Bruit : sert à créer les textures et les nuages
+    float hasard(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    float bruit(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hasard(i), hasard(i + vec2(1.0, 0.0)), f.x),
+                 mix(hasard(i + vec2(0.0, 1.0)), hasard(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
+    float relief(vec2 p) {
+      return 0.5 * bruit(p) + 0.25 * bruit(p * 2.1) + 0.125 * bruit(p * 4.3) + 0.0625 * bruit(p * 8.7);
+    }
+    // Toit à deux pentes
+    float toit(vec3 p, float largeur, float hauteur, float longueur) {
+      float pente = (abs(p.x) * hauteur + p.y * largeur - largeur * hauteur) / length(vec2(largeur, hauteur));
+      return max(max(pente, -p.y), abs(p.z) - longueur);
+    }
+    float boite(vec3 p, vec3 taille) {
+      vec3 q = abs(p) - taille;
+      return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+    }
+    // Segment arrondi : sert pour les bras et les jambes
+    float membre(vec3 p, vec3 a, vec3 b, float rayonMembre) {
+      vec3 pa = p - a, ba = b - a;
+      return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)) - rayonMembre;
+    }
+    // Renvoie (distance, numéro de la matière)
+    vec2 ajouter(vec2 a, float d, float matiere) {
+      return d < a.x ? vec2(d, matiere) : a;
+    }
+    vec2 scene(vec3 p) {
+      vec2 r = vec2(p.y, 1.0);                                              // herbe
+      r = ajouter(r, boite(p - vec3(-4.0, 1.0, 4.0), vec3(1.5, 1.0, 1.2)), 2.0);   // maisons
+      r = ajouter(r, boite(p - vec3(4.5, 1.5, 6.0), vec3(1.0, 1.5, 1.0)), 2.0);
+      r = ajouter(r, boite(p - vec3(1.5, 0.4, 0.5), vec3(0.4)), 3.0);              // caisses
+      r = ajouter(r, boite(p - vec3(-2.0, 0.3, 0.0), vec3(0.3)), 3.0);
+      r = ajouter(r, toit(p - vec3(-4.0, 2.0, 4.0), 1.8, 1.0, 1.4), 7.0);        // toits
+      r = ajouter(r, toit(p - vec3(4.5, 3.0, 6.0), 1.25, 0.8, 1.2), 7.0);
+      r = ajouter(r, length((p - vec3(2.8, 0.0, 1.5)) * vec3(1.0, 1.6, 1.0)) - 0.55, 8.0);  // rochers
+      r = ajouter(r, length((p - vec3(-3.2, 0.0, 1.2)) * vec3(1.0, 1.4, 1.0)) - 0.45, 8.0);
+      // deux joueurs originaux qui courent
+      for (int i = 0; i < 2; i++) {
+        float cote = float(i) * 2.0 - 1.0;
+        vec3 j = p - vec3(cote * 1.1 + sin(t * 0.6) * 0.5, 0.0, -1.6 + float(i));
+        float pas = sin(t * 7.0 + float(i) * 2.0) * 0.22;
+        r = ajouter(r, min(membre(j, vec3(-0.1, 0.55, 0.0), vec3(-0.12, 0.08, pas), 0.08),
+                           membre(j, vec3(0.1, 0.55, 0.0), vec3(0.12, 0.08, -pas), 0.08)), 9.0);   // jambes
+        r = ajouter(r, membre(j, vec3(0.0, 0.62, 0.0), vec3(0.0, 1.0, 0.0), 0.17), 10.0);        // torse
+        r = ajouter(r, min(membre(j, vec3(-0.22, 0.98, 0.0), vec3(-0.3, 0.68, -pas), 0.06),
+                           membre(j, vec3(0.22, 0.98, 0.0), vec3(0.3, 0.68, pas), 0.06)), 11.0);  // bras
+        r = ajouter(r, length(j - vec3(0.0, 1.32, 0.0)) - 0.14, 11.0);                          // tête
+        r = ajouter(r, boite(j - vec3(0.0, 0.85, -0.2), vec3(0.12, 0.17, 0.08)) - 0.03, 9.0);    // sac
+      }
+      // caisse de ravitaillement qui descend en parachute
+      vec3 c = p - vec3(0.0, 4.0 - mod(t * 0.45, 3.5), 3.0);
+      r = ajouter(r, boite(c, vec3(0.35)), 4.0);
+      float voile = max(abs(length(c - vec3(0.0, 0.8, 0.0)) - 0.8) - 0.04, 1.1 - c.y);
+      r = ajouter(r, voile, 5.0);
+      // arbres
+      for (int i = 0; i < 6; i++) {
+        float a = float(i) * 1.047 + 0.4;
+        vec3 q = p - vec3(cos(a) * 6.5, 0.0, sin(a) * 5.0 + 4.0);
+        r = ajouter(r, boite(q - vec3(0.0, 0.5, 0.0), vec3(0.15, 0.5, 0.15)), 3.0);
+        float feuilles = min(length(q - vec3(0.0, 1.4, 0.0)) - 0.65,
+          min(length(q - vec3(0.35, 1.8, 0.1)) - 0.45, length(q - vec3(-0.3, 1.85, -0.1)) - 0.5));
+        r = ajouter(r, feuilles, 6.0);
+      }
+      return r;
+    }
+    vec3 normale(vec3 p) {
+      vec2 e = vec2(0.01, 0.0);
+      return normalize(vec3(
+        scene(p + e.xyy).x - scene(p - e.xyy).x,
+        scene(p + e.yxy).x - scene(p - e.yxy).x,
+        scene(p + e.yyx).x - scene(p - e.yyx).x));
+    }
+    void main() {
+      vec2 uv = (gl_FragCoord.xy - vec2(960.0, 540.0)) / 1080.0;
+      vec3 origine = vec3(sin(t * 0.3) * 2.0, 3.0, -8.0);
+      vec3 rayon = normalize(vec3(uv.x, uv.y - 0.15, 1.0));
+      vec3 soleil = normalize(vec3(-0.5, 0.55, -0.4));
+      vec3 ciel = mix(vec3(0.72, 0.8, 0.9), vec3(0.2, 0.42, 0.75), clamp(rayon.y * 3.0, 0.0, 1.0));
+      float nuages = smoothstep(0.45, 0.75, relief(rayon.xz / (abs(rayon.y) + 0.15) * 1.5 + t * 0.03));
+      ciel = mix(ciel, vec3(1.0, 0.97, 0.93), nuages * clamp(rayon.y * 8.0, 0.0, 1.0));
+      float crete = 0.02 + 0.13 * relief(vec2(rayon.x * 5.0, 3.0));
+      if (rayon.y < crete) {
+        vec3 roche = mix(vec3(0.22, 0.3, 0.38), vec3(0.42, 0.5, 0.6), relief(rayon.xy * 40.0));
+        ciel = mix(roche, vec3(0.72, 0.8, 0.9), 0.35);
+        if (rayon.y > crete - 0.018 && crete > 0.09) ciel = vec3(0.9, 0.93, 0.97);   // neige
+      }
+      vec3 couleur = ciel;
+      float parcours = 0.0;
+      vec2 r = vec2(1.0, 0.0);
+      for (int i = 0; i < 80; i++) {
+        r = scene(origine + rayon * parcours);
+        if (r.x < 0.01 || parcours > 40.0) break;
+        parcours += r.x;
+      }
+      if (r.x < 0.05 && parcours < 40.0) {
+        vec3 p = origine + rayon * parcours;
+        vec3 n = normale(p);
+        float grain = relief(p.xz * 3.0 + p.y * 2.0);
+        vec3 teinte = mix(vec3(0.13, 0.27, 0.07), vec3(0.38, 0.45, 0.15), relief(p.xz * 1.5));
+        teinte = mix(teinte, vec3(0.45, 0.34, 0.2), smoothstep(0.52, 0.68, relief(p.xz * 0.45)));
+        teinte *= 0.75 + 0.5 * bruit(p.xz * 25.0);                          // brins d'herbe
+        if (r.y > 1.5) {                                                    // murs et fenêtres
+          teinte = vec3(0.68, 0.6, 0.48) * (0.8 + 0.35 * grain);
+          vec2 f = fract(vec2(p.x + p.z, p.y) * vec2(1.3, 1.0));
+          if (abs(n.y) < 0.5 && f.x > 0.3 && f.x < 0.7 && f.y > 0.35 && f.y < 0.75) teinte = vec3(0.05, 0.09, 0.13);
+        }
+        if (r.y > 2.5) teinte = vec3(0.45, 0.26, 0.1) * (0.6 + 0.8 * bruit(vec2((p.x + p.z) * 30.0, p.y * 3.0)));
+        if (r.y > 3.5) teinte = vec3(0.7, 0.08, 0.05);
+        if (r.y > 4.5) teinte = vec3(0.9, 0.75, 0.15);
+        if (r.y > 5.5) teinte = vec3(0.06, 0.22, 0.05) * (0.4 + 1.3 * bruit(p.xy * 14.0 + p.z * 9.0));
+        if (r.y > 6.5) teinte = vec3(0.5, 0.14, 0.08) * (0.7 + 0.5 * step(0.2, fract(p.y * 6.0)));  // tuiles
+        if (r.y > 7.5) teinte = vec3(0.35, 0.34, 0.32) * (0.5 + grain);
+        if (r.y > 8.5) teinte = vec3(0.07, 0.08, 0.1);                     // pantalon et sac
+        if (r.y > 9.5) teinte = vec3(0.12, 0.25, 0.3) * (0.7 + 0.6 * bruit(p.xy * 18.0));  // gilet
+        if (r.y > 10.5) teinte = vec3(0.55, 0.32, 0.2);                    // peau
+        // eau autour de l'île, avec des vagues et le reflet du ciel
+        if (r.y < 1.5 && length((p.xz - vec2(0.0, 4.0)) * vec2(0.8, 1.0)) > 9.5) {
+          float vague = bruit(p.xz * 2.0 + t) + bruit(p.xz * 4.0 - t);
+          teinte = mix(vec3(0.03, 0.18, 0.25), vec3(0.35, 0.55, 0.7), 0.3 * vague);
+        }
+        float ombre = 1.0, d = 0.1;                                          // ombres
+        for (int i = 0; i < 30; i++) {
+          float h = scene(p + soleil * d).x;
+          ombre = min(ombre, 8.0 * h / d);                  // bords d'ombre doux
+          if (h < 0.01) { ombre = 0.0; break; }
+          d += h;
+          if (d > 12.0) break;
+        }
+        vec3 ambiante = vec3(0.35, 0.42, 0.55) * (0.6 + 0.4 * n.y);
+        float contact = clamp(scene(p + n * 0.3).x / 0.3, 0.3, 1.0);   // recoins assombris
+        couleur = teinte * (ambiante * contact + vec3(1.35, 1.15, 0.9) * max(dot(n, soleil), 0.0) * ombre);
+        if (r.y < 1.5 && length((p.xz - vec2(0.0, 4.0)) * vec2(0.8, 1.0)) > 9.5) {
+          vec3 nv = normalize(vec3(bruit(p.xz * 3.0 + t) - 0.5, 2.0, bruit(p.xz * 3.0 - t) - 0.5));
+          couleur += vec3(1.0, 0.85, 0.6) * pow(max(dot(reflect(rayon, nv), soleil), 0.0), 12.0);
+        }
+        couleur = mix(couleur, ciel, smoothstep(12.0, 40.0, parcours));      // brume
+        // bord de la zone de danger, qui se resserre
+        float zone = 9.0 - mod(t * 0.4, 4.0);
+        if (r.y < 1.5 && abs(length(p.xz - vec2(0.0, 3.0)) - zone) < 0.12) couleur = vec3(0.1, 0.7, 1.0);
+      }
+      couleur = pow(couleur, vec3(0.9));
+      couleur *= 1.0 - 0.25 * dot(uv, uv);                  // bords légèrement assombris
+      gl_FragColor = vec4(couleur, 1.0);
+    }`;
+
+  $("boutonGPU").addEventListener("click", () => {
+    const g = $("scene").getContext("webgl", { powerPreference: "high-performance" });
+    if (!g) { $("resultatGPU").textContent = "WebGL n'est pas disponible."; return; }
+
+    const programme = g.createProgram();
+    for (const [type, code] of [[g.VERTEX_SHADER, vertex], [g.FRAGMENT_SHADER, fragment]]) {
+      const shader = g.createShader(type);
+      g.shaderSource(shader, code);
+      g.compileShader(shader);
+      g.attachShader(programme, shader);
+    }
+    g.linkProgram(programme);
+    if (!g.getProgramParameter(programme, g.LINK_STATUS)) {
+      $("resultatGPU").textContent = "La scène 3D n'a pas pu démarrer.";
+      return;
+    }
+    g.useProgram(programme);
+    g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer());
+    g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
+    const position = g.getAttribLocation(programme, "p");
+    g.enableVertexAttribArray(position);
+    g.vertexAttribPointer(position, 2, g.FLOAT, false, 0, 0);
+    const temps = g.getUniformLocation(programme, "t");
+
+    $("boutonGPU").disabled = $("bouton").disabled = true;
+    const pixel = new Uint8Array(4);
+    const durees = [];
+    let debut;
+
+    function image(maintenant) {
+      debut = debut || maintenant;
+      const avant = performance.now();
+      g.uniform1f(temps, (maintenant - debut) / 1000);
+      g.drawArrays(g.TRIANGLES, 0, 3);
+      // Attend que la carte ait fini : on mesure le vrai temps de calcul
+      g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, pixel);
+      durees.push(performance.now() - avant);
+
+      const ips = 1000 * durees.length / durees.reduce((a, b) => a + b, 0);
+      $("resultatGPU").textContent = "Environ " + Math.round(ips) + " images/s en calcul";
+
+      if (maintenant - debut < 8000) requestAnimationFrame(image);
+      else {
+        const pires = [...durees].sort((a, b) => b - a).slice(0, Math.max(1, Math.ceil(durees.length / 100)));
+        const bas = 1000 * pires.length / pires.reduce((a, b) => a + b, 0);
+        $("resultatGPU").textContent = "Moyenne : " + Math.round(ips) +
+          " images/s | 1 % les plus lentes : " + Math.round(bas) + " images/s";
+        $("boutonGPU").disabled = $("bouton").disabled = false;
+      }
+    }
+    requestAnimationFrame(image);
+  });
+</script>
+<script>
+  // Garde le nom et la marque si la page est mise à jour
+  (() => {
+    const hot = window.claude && window.claude.hot;
+    const lire = (d) => { if (d) { $("nom").value = d.nom || ""; $("marque").value = d.marque || ""; } };
+    if (hot && hot.snapshot) hot.snapshot(() => ({ nom: $("nom").value, marque: $("marque").value }));
+    if (hot && hot.ready) hot.ready(lire); else lire(hot && hot.data);
+  })();
+</script>
+</body>
+</html>
